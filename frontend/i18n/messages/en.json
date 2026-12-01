@@ -71,7 +71,7 @@
       "rules": [
         "You start on node A and must reach the target shown above the board.",
         "Click a neighbouring node to move along an edge: its weight is added to your cost.",
-        "Use Undo to step back. When you reach the target, submit.",
+        "Click a node already on your path to go back to it, or use Undo for one step. When you reach the target, submit.",
         "You win if your total cost equals the minimum possible."
       ],
       "theory": [

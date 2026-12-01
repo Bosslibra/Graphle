@@ -71,7 +71,7 @@
       "rules": [
         "Parti dal nodo A e devi arrivare alla destinazione indicata sopra il grafo.",
         "Clicca un nodo vicino per percorrere l'arco: il suo peso si aggiunge al costo.",
-        "Con Annulla torni indietro di un passo. Quando arrivi alla destinazione, conferma.",
+        "Clicca un nodo già percorso per tornare indietro fino a lì, oppure usa Annulla per un passo. Quando arrivi alla destinazione, conferma.",
         "Vinci se il costo totale è il minimo possibile."
       ],
       "theory": [

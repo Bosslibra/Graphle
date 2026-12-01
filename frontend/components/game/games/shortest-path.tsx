@@ -9,7 +9,7 @@ import { GameProps } from "@/components/game/games/types";
 import { adjacency, dijkstra } from "@/lib/graph/algorithms";
 import { findEdge, pairKey } from "@/lib/graph/types";
 
-/** Click nodes from S to T; win if the path cost equals Dijkstra's. */
+/** Click nodes from S to T (click an earlier node to cut the path back to it); win if the path cost equals Dijkstra's. */
 export default function ShortestPathGame({ graph, onComplete, onNewGame }: GameProps) {
   const t = useGameText("shortest-path");
   const src = graph.source ?? graph.nodes[0].id;
@@ -28,6 +28,16 @@ export default function ShortestPathGame({ graph, onComplete, onNewGame }: GameP
     () => (result || arrived ? new Set<string>() : new Set(adj[last].map((n) => n.to).filter((id) => !path.includes(id)))),
     [adj, last, path, result, arrived],
   );
+
+  /** Earlier nodes of the path: clicking one cuts the path back to it. */
+  const backtrack = useMemo(() => (result ? new Set<string>() : new Set(path.slice(0, -1))), [path, result]);
+
+  function visit(id: string) {
+    setPath((p) => {
+      const index = p.indexOf(id);
+      return index >= 0 ? p.slice(0, index + 1) : [...p, id];
+    });
+  }
 
   const userEdges = useMemo(() => new Set(path.slice(1).map((id, i) => pairKey(path[i], id))), [path]);
   const bestEdges = useMemo(() => new Set(best.path.slice(1).map((id, i) => pairKey(best.path[i], id))), [best]);
@@ -83,7 +93,8 @@ export default function ShortestPathGame({ graph, onComplete, onNewGame }: GameP
         nodeRole={(id) => (id === src ? "start" : id === tgt ? "goal" : path.includes(id) ? "visited" : "town")}
         mover={{ at: last, from: path.length > 1 ? path[path.length - 2] : undefined }}
         clickableNodes={clickable}
-        onNodeClick={(id) => setPath((p) => [...p, id])}
+        quietClickableNodes={backtrack}
+        onNodeClick={visit}
         edgeDirection={(e) => directions.get(pairKey(e.source, e.target))}
         edgeVisual={(e) => {
           const key = pairKey(e.source, e.target);
