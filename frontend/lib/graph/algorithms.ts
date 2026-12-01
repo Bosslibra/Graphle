@@ -167,3 +167,133 @@ export function greedyVertexCover(graph: Graph): string[] {
   }
   return [...guards];
 }
+
+/** Every simple path from `source` to `target` with its cost, cheapest first (fine for small graphs). */
+export function allSimplePaths(graph: Graph, source: string, target: string): { path: string[]; cost: number }[] {
+  const adj = adjacency(graph);
+  const out: { path: string[]; cost: number }[] = [];
+  const path = [source];
+  const walk = (node: string, cost: number) => {
+    if (node === target) {
+      out.push({ path: [...path], cost });
+      return;
+    }
+    for (const { to, w } of adj[node]) {
+      if (path.includes(to)) continue;
+      path.push(to);
+      walk(to, cost + w);
+      path.pop();
+    }
+  };
+  walk(source, 0);
+  return out.sort((a, b) => a.cost - b.cost);
+}
+
+/**
+ * For each edge outside the tree: how much heavier it is than the heaviest tree edge
+ * it could replace (the heaviest edge on the tree path between its endpoints).
+ * Swapping in an edge with gap g gives another spanning tree that weighs exactly g more,
+ * so all gaps > 0 means the minimum tree is unique, and a gap of 1 is a near-miss.
+ */
+export function mstSwapGaps(graph: Graph, tree: GraphEdge[]): { edge: GraphEdge; gap: number }[] {
+  const treeAdj: Record<string, { to: string; w: number }[]> = {};
+  graph.nodes.forEach((n) => (treeAdj[n.id] = []));
+  tree.forEach((e) => {
+    treeAdj[e.source].push({ to: e.target, w: e.weight });
+    treeAdj[e.target].push({ to: e.source, w: e.weight });
+  });
+  /** Heaviest edge on the (unique) tree path from a to b. */
+  const heaviest = (a: string, b: string): number => {
+    const stack: [string, string | null, number][] = [[a, null, 0]];
+    while (stack.length) {
+      const [node, parent, max] = stack.pop()!;
+      if (node === b) return max;
+      for (const { to, w } of treeAdj[node]) if (to !== parent) stack.push([to, node, Math.max(max, w)]);
+    }
+    return Infinity;
+  };
+  const inTree = new Set(tree.map((e) => e.id));
+  return graph.edges.filter((e) => !inTree.has(e.id)).map((edge) => ({ edge, gap: edge.weight - heaviest(edge.source, edge.target) }));
+}
+
+/**
+ * Brute-force census of guard placements (fine for small graphs):
+ * the minimum cover size, how many different minimum covers exist,
+ * and how many placements of that size leave exactly one edge unwatched (near-misses).
+ */
+export function vertexCoverStats(graph: Graph): { size: number; optimal: number; nearMisses: number } {
+  const ids = graph.nodes.map((n) => n.id);
+  const bit = Object.fromEntries(ids.map((id, i) => [id, 1 << i]));
+  const edgeMasks = graph.edges.map((e) => bit[e.source] | bit[e.target]);
+  const unwatched = new Array<number>(1 << ids.length);
+  let size = ids.length;
+  for (let mask = 0; mask < 1 << ids.length; mask++) {
+    unwatched[mask] = edgeMasks.filter((m) => (m & mask) === 0).length;
+    if (unwatched[mask] === 0) size = Math.min(size, popcount(mask));
+  }
+  let optimal = 0;
+  let nearMisses = 0;
+  for (let mask = 0; mask < 1 << ids.length; mask++) {
+    if (popcount(mask) !== size) continue;
+    if (unwatched[mask] === 0) optimal++;
+    else if (unwatched[mask] === 1) nearMisses++;
+  }
+  return { size, optimal, nearMisses };
+}
+
+function popcount(mask: number): number {
+  let count = 0;
+  for (let m = mask; m; m &= m - 1) count++;
+  return count;
+}
+
+/** Number of edges touching each node. */
+export function degrees(graph: Graph): Record<string, number> {
+  const deg: Record<string, number> = Object.fromEntries(graph.nodes.map((n) => [n.id, 0]));
+  graph.edges.forEach((e) => {
+    deg[e.source]++;
+    deg[e.target]++;
+  });
+  return deg;
+}
+
+/**
+ * Proper colourings with exactly `k` colours, counted up to renaming the colours
+ * (swapping red and blue is the same answer). 1 means the optimal colouring is unique.
+ * Stops counting at `limit`; brute force, fine for small graphs.
+ */
+export function countColorings(graph: Graph, k: number, limit = Infinity): number {
+  const ids = graph.nodes.map((n) => n.id);
+  const adj = adjacency(graph);
+  const colors: Record<string, number> = {};
+  let count = 0;
+  const assign = (i: number, used: number) => {
+    if (count >= limit) return;
+    if (i === ids.length) {
+      if (used === k) count++;
+      return;
+    }
+    const node = ids[i];
+    // A new colour may only be the next unused one: this skips renamed copies of the same colouring.
+    for (let c = 0; c < Math.min(used + 1, k); c++) {
+      if (adj[node].some(({ to }) => colors[to] === c)) continue;
+      colors[node] = c;
+      assign(i + 1, Math.max(used, c + 1));
+      delete colors[node];
+    }
+  };
+  assign(0, 0);
+  return count;
+}
+
+/** Colours used by the "natural" strategy: colour A, B, C… in order, each with the first colour that fits. */
+export function greedyColoringSize(graph: Graph): number {
+  const adj = adjacency(graph);
+  const colors: Record<string, number> = {};
+  for (const { id } of graph.nodes) {
+    let c = 0;
+    while (adj[id].some(({ to }) => colors[to] === c)) c++;
+    colors[id] = c;
+  }
+  return new Set(Object.values(colors)).size;
+}

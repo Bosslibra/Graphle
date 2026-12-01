@@ -24,7 +24,7 @@ Everything runs in the browser, so the site is a single Next.js app with no serv
 
 - `frontend/lib/graph/random.ts`: seeded PRNG (cyrb53 + mulberry32). Daily seed = `<game>-<YYYY-MM-DD UTC>`.
 - `frontend/lib/graph/generate.ts`: random connected weighted graph (spanning tree + extra edges).
-- `frontend/lib/graph/puzzles.ts`: per-game puzzle selection (shortest path with a non-trivial route, guards where the greedy choice misses the optimum).
+- `frontend/lib/graph/puzzles.ts`: per-game puzzle selection. Every game has one optimal answer plus a believable decoy: a route or tree only 1–2 points worse with no outlier weights (shortest path, MST), a greedy placement that needs one guard more plus a placement that misses a single road (guards), a unique 3-colouring where colouring in label order needs a 4th colour (colouring).
 - `frontend/lib/graph/algorithms.ts`: Dijkstra, Kruskal, BFS, chromatic number, minimum vertex cover, used to check answers.
 - `frontend/components/game/games/`: one component per minigame plus `registry.ts`, the list of games.
 - `frontend/lib/progress.ts`: daily results and streak in `localStorage`.
