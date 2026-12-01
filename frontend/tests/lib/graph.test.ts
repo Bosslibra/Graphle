@@ -24,6 +24,7 @@ import {
   generateShortestPathPuzzle,
   MAX_DECOY_GAP,
   MAX_DEGREE_SPREAD,
+  MAX_START_SPREAD,
   MAX_WEIGHT_SLACK,
   MIN_PATH_NODES,
 } from "@/lib/graph/puzzles";
@@ -216,6 +217,11 @@ describe("decoys and plausible weights", () => {
       expect(gap).toBeLessThanOrEqual(MAX_DECOY_GAP);
       const answers = paths.filter((p) => p.cost <= second.cost).flatMap((p) => pathEdges(g, p.path));
       expect(maxWeight(g.edges)).toBeLessThanOrEqual(maxWeight(answers) + MAX_WEIGHT_SLACK);
+      // The first move is a real choice: similar roads out of the start, and a runner-up takes another one.
+      const start = g.edges.filter((e) => e.source === g.source || e.target === g.source).map((e) => e.weight);
+      expect(Math.max(...start) - Math.min(...start)).toBeLessThanOrEqual(MAX_START_SPREAD);
+      const runnersUp = paths.filter((p) => p.cost === second.cost);
+      expect(runnersUp.some((p) => p.path[1] !== first.path[1])).toBe(true);
     }
   });
 
@@ -231,6 +237,31 @@ describe("decoys and plausible weights", () => {
       expect(Math.min(...gaps)).toBeLessThanOrEqual(MAX_DECOY_GAP);
       expect(maxWeight(g.edges)).toBeLessThanOrEqual(maxWeight(tree) + MAX_WEIGHT_SLACK);
     }
+  });
+
+  test("mst: nearly always a cheap road must be left out because it closes a loop", () => {
+    let traps = 0;
+    for (let i = 0; i < 300; i++) {
+      const g = generateMstPuzzle(`dm${i}`);
+      const tree = kruskal(g).edges;
+      if (mstSwapGaps(g, tree).some((x) => x.edge.weight < maxWeight(tree))) traps++;
+    }
+    expect(traps).toBeGreaterThanOrEqual(285);
+  });
+
+  test("bell weights cluster around the middle of the range", () => {
+    const counts: Record<number, number> = {};
+    for (let i = 0; i < 300; i++) {
+      generateGraph(`bell${i}`, { nodes: 7, minWeight: 1, maxWeight: 9, weights: "bell" }).edges.forEach(
+        (e) => (counts[e.weight] = (counts[e.weight] ?? 0) + 1),
+      );
+    }
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const middle = [4, 5, 6].reduce((sum, w) => sum + (counts[w] ?? 0), 0);
+    const extremes = (counts[1] ?? 0) + (counts[9] ?? 0);
+    expect(Object.keys(counts).map(Number).every((w) => w >= 1 && w <= 9)).toBe(true);
+    expect(middle / total).toBeGreaterThan(0.5);
+    expect(extremes / total).toBeLessThan(0.05);
   });
 });
 

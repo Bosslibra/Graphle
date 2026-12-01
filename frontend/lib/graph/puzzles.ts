@@ -23,7 +23,9 @@ export const MAX_DECOY_GAP = 2;
 /** No edge on the board is more than this much heavier than the heaviest edge of the two answers. */
 export const MAX_WEIGHT_SLACK = 3;
 /** Weights of the weighted games: a narrow range keeps every edge a believable option. */
-const WEIGHTS = { minWeight: 1, maxWeight: 9 };
+const WEIGHTS = { minWeight: 1, maxWeight: 9, weights: "bell" } as const;
+/** Shortest path: the roads leaving the start differ by at most this much, so the first move is a real choice. */
+export const MAX_START_SPREAD = 3;
 
 const edgesOf = (graph: Graph, path: string[]) => path.slice(1).map((id, i) => findEdge(graph.edges, path[i], id)!);
 const heaviest = (edges: GraphEdge[]) => Math.max(...edges.map((e) => e.weight));
@@ -46,28 +48,56 @@ interface Candidate {
  * - start and target are not directly connected;
  * - the cheapest route is unique and a different route costs only 1–2 more (the decoy);
  * - no edge is an obvious outlier compared with the edges of those two routes.
- * Among qualifying pairs, prefer long routes, a 1-point decoy and "traps" (decoy uses fewer edges).
+ * In strict mode it must also not be obvious from the first move:
+ * - a runner-up leaves the start by a different road than the best route;
+ * - the roads leaving the start have similar weights (spread ≤ MAX_START_SPREAD).
+ * Among qualifying pairs, prefer long routes, a 1-point decoy, "traps" (decoy uses fewer edges)
+ * and graphs where always taking the cheapest next road does not reach the target optimally.
  */
-function bestPair(graph: Graph): Candidate | null {
+function bestPair(graph: Graph, strict: boolean): Candidate | null {
   let best: Candidate | null = null;
   const ids = graph.nodes.map((n) => n.id);
   for (const source of ids) {
+    const startWeights = graph.edges.filter((e) => e.source === source || e.target === source).map((e) => e.weight);
+    const startSpread = Math.max(...startWeights) - Math.min(...startWeights);
+    if (strict && (startWeights.length < 2 || startSpread > MAX_START_SPREAD)) continue;
     for (const target of ids) {
-      if (source >= target || findEdge(graph.edges, source, target)) continue;
+      if (source === target || findEdge(graph.edges, source, target)) continue;
       const paths = allSimplePaths(graph, source, target);
       const [first, second] = paths;
       if (!second) continue;
       const gap = second.cost - first.cost;
       if (gap < 1 || gap > MAX_DECOY_GAP) continue;
-      // Answers: the best route and every runner-up (ties included).
-      const answers = paths.filter((p) => p.cost <= second.cost).flatMap((p) => edgesOf(graph, p.path));
+      // Runner-ups: every route that costs as much as the second best (ties included).
+      const runnersUp = paths.filter((p) => p.cost === second.cost);
+      if (strict && !runnersUp.some((p) => p.path[1] !== first.path[1])) continue;
+      const answers = [first, ...runnersUp].flatMap((p) => edgesOf(graph, p.path));
       if (!weightsArePlausible(graph, answers)) continue;
       const trap = second.path.length < first.path.length;
-      const score = first.path.length * 10 + (trap ? 5 : 0) + (gap === 1 ? 3 : 0);
+      const greedyFails = greedyWalkCost(graph, source, target) !== first.cost;
+      const score = first.path.length * 10 + (trap ? 5 : 0) + (gap === 1 ? 3 : 0) + (greedyFails ? 4 : 0);
       if (!best || score > best.score) best = { graph, source, target, score, pathNodes: first.path.length };
     }
   }
   return best;
+}
+
+/** Cost of always taking the cheapest road to an unvisited node (Infinity if it gets stuck). */
+function greedyWalkCost(graph: Graph, source: string, target: string): number {
+  const visited = new Set([source]);
+  let current = source;
+  let cost = 0;
+  while (current !== target) {
+    const here = current;
+    const next = graph.edges
+      .filter((e) => (e.source === here && !visited.has(e.target)) || (e.target === here && !visited.has(e.source)))
+      .sort((x, y) => x.weight - y.weight)[0];
+    if (!next) return Infinity;
+    current = next.source === here ? next.target : next.source;
+    visited.add(current);
+    cost += next.weight;
+  }
+  return cost;
 }
 
 /**
@@ -98,34 +128,49 @@ function arrange({ graph, source, target }: Candidate, seed: string): Graph {
  * passes through at least two other nodes and a second route is almost as cheap. Deterministic per seed (retries use derived seeds).
  */
 export function generateShortestPathPuzzle(seed: string): Graph {
+  const graphs = Array.from({ length: MAX_ATTEMPTS }, (_, attempt) =>
+    generateGraph(attempt === 0 ? seed : `${seed}#${attempt}`, { nodes: 7, extraEdges: 5, ...WEIGHTS }),
+  );
   let fallback: Candidate | null = null;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    const graph = generateGraph(attempt === 0 ? seed : `${seed}#${attempt}`, { nodes: 7, extraEdges: 5, ...WEIGHTS });
-    const pick = bestPair(graph);
-    if (!pick) continue;
-    if (pick.pathNodes >= MIN_PATH_NODES) return arrange(pick, seed);
-    if (!fallback || pick.score > fallback.score) fallback = pick;
+  // Strict rules first; if no graph meets them, relax the first-move rules.
+  for (const strict of [true, false]) {
+    for (const graph of graphs) {
+      const pick = bestPair(graph, strict);
+      if (!pick) continue;
+      if (pick.pathNodes >= MIN_PATH_NODES) return arrange(pick, seed);
+      if (!fallback || pick.score > fallback.score) fallback = pick;
+    }
   }
   // Practically unreachable; still returns a playable, non-adjacent puzzle.
   return arrange(fallback!, seed);
 }
 
+/** How well a graph fits the MST rules; 4 means every rule holds, 0 means the minimum tree is not unique. */
+function mstQuality(graph: Graph): number {
+  const tree = kruskal(graph).edges;
+  const gaps = mstSwapGaps(graph, tree);
+  if (!gaps.every((g) => g.gap > 0)) return 0;
+  const decoy = Math.min(...gaps.map((g) => g.gap)) <= MAX_DECOY_GAP;
+  // A road cheaper than some road of the answer must still be left out (it would close a loop),
+  // so "just take the n − 1 cheapest roads" does not work.
+  const cheapTrap = gaps.some((g) => g.edge.weight < heaviest(tree));
+  return 1 + (decoy ? 1 : 0) + (cheapTrap ? 1 : 0) + (weightsArePlausible(graph, tree) ? 1 : 0);
+}
+
 /**
- * Minimum spanning tree puzzle: the minimum tree is unique, swapping one edge gives
- * a tree only 1–2 heavier (the decoy), and no edge is an obvious outlier. Deterministic per seed.
+ * Minimum spanning tree puzzle. Prefers graphs where the minimum tree is unique, swapping one
+ * road gives a tree only 1–2 heavier (the decoy), some cheap road must be left out because it
+ * closes a loop, and no road is an obvious outlier. Deterministic per seed.
  */
 export function generateMstPuzzle(seed: string): Graph {
-  let fallback: Graph | null = null;
+  let fallback: { graph: Graph; quality: number } | null = null;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const graph = generateGraph(attempt === 0 ? seed : `${seed}#${attempt}`, { nodes: 6, ...WEIGHTS });
-    const tree = kruskal(graph).edges;
-    const gaps = mstSwapGaps(graph, tree).map((g) => g.gap);
-    const unique = gaps.every((g) => g > 0);
-    const decoy = Math.min(...gaps) <= MAX_DECOY_GAP;
-    if (unique && decoy && weightsArePlausible(graph, tree)) return { ...graph, seed };
-    if (unique) fallback ??= graph;
+    const quality = mstQuality(graph);
+    if (quality === 4) return { ...graph, seed };
+    if (!fallback || quality > fallback.quality) fallback = { graph, quality };
   }
-  return { ...(fallback ?? generateGraph(seed, { nodes: 6, ...WEIGHTS })), seed };
+  return { ...fallback!.graph, seed };
 }
 
 /** Guards: no node may have more than this many roads above the quietest node (no obvious hub). */
