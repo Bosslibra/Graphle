@@ -27,6 +27,8 @@ export interface GraphBoardProps {
   focusNode?: string;
   /** Nodes that react to clicks; all nodes when omitted and onNodeClick is set. */
   clickableNodes?: ReadonlySet<string>;
+  /** Extra nodes that react to clicks without the "you can go here" hint (e.g. stepping back along a path). */
+  quietClickableNodes?: ReadonlySet<string>;
   /** Hue gradient runs from this node... */
   hueStart?: string;
   /** ...to this one. */
@@ -59,6 +61,7 @@ export default function GraphBoard({
   nodeBadge,
   focusNode,
   clickableNodes,
+  quietClickableNodes,
   hueStart,
   hueEnd,
   edgeVisual,
@@ -273,7 +276,8 @@ export default function GraphBoard({
             const explicit = nodeFill?.(node.id);
             const lit = explicit !== undefined || activeNodes?.has(node.id);
             const fill = explicit ?? (lit ? color(hues[node.id]) : theme.node.inactiveFill);
-            const clickable = !!onNodeClick && (!clickableNodes || clickableNodes.has(node.id));
+            const hinted = !!onNodeClick && (!clickableNodes || clickableNodes.has(node.id));
+            const clickable = hinted || (!!onNodeClick && !!quietClickableNodes?.has(node.id));
             const badge = nodeBadge?.(node.id);
 
             return (
@@ -307,7 +311,7 @@ export default function GraphBoard({
                     fill={explicit}
                     lit={!!lit}
                     focused={focusNode === node.id}
-                    clickable={clickable}
+                    clickable={hinted}
                   />
                 ) : (
                 <>
@@ -317,7 +321,7 @@ export default function GraphBoard({
                   r={NODE_RADIUS}
                   fill={fill}
                   stroke={lit ? fill : theme.node.inactiveStroke}
-                  strokeWidth={focusNode === node.id ? 4 : clickable ? 2.5 : 1.5}
+                  strokeWidth={focusNode === node.id ? 4 : hinted ? 2.5 : 1.5}
                   className="transition-colors duration-300"
                 />
                 {focusNode === node.id && (

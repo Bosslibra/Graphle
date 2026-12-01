@@ -1,4 +1,4 @@
-import { createRng } from "@/lib/graph/random";
+import { createRng, Rng } from "@/lib/graph/random";
 import { Graph, GraphEdge, pairKey } from "@/lib/graph/types";
 
 export interface GenerateOptions {
@@ -7,6 +7,20 @@ export interface GenerateOptions {
   extraEdges?: number;
   minWeight?: number;
   maxWeight?: number;
+  /**
+   * "uniform": every weight in [minWeight, maxWeight] equally likely.
+   * "bell": weights cluster around the middle of the range (approximate normal curve),
+   * so neighbouring edges tend to be close and no choice is obvious at a glance.
+   */
+  weights?: "uniform" | "bell";
+}
+
+/** Bell-shaped integer in [min, max]: mean at the centre, about 2/3 of values within ±20% of the range. */
+function bellInt(rng: Rng, min: number, max: number): number {
+  // Sum of three uniforms (Irwin–Hall) is a cheap, deterministic approximation of a normal curve.
+  const z = (rng.next() + rng.next() + rng.next() - 1.5) / 0.5;
+  const value = Math.round((min + max) / 2 + z * (max - min) * 0.2);
+  return Math.min(max, Math.max(min, value));
 }
 
 const LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
@@ -19,7 +33,7 @@ const LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
  * Node ids are sorted so labels read A, B, C… around the board.
  */
 export function generateGraph(seed: string, options: GenerateOptions = {}): Graph {
-  const { nodes: n = 6, minWeight = 1, maxWeight = 15 } = options;
+  const { nodes: n = 6, minWeight = 1, maxWeight = 15, weights = "uniform" } = options;
   const extraEdges = options.extraEdges ?? n;
   const rng = createRng(seed);
 
@@ -32,7 +46,7 @@ export function generateGraph(seed: string, options: GenerateOptions = {}): Grap
       id: `e${edges.length + 1}`,
       source,
       target,
-      weight: rng.int(minWeight, maxWeight),
+      weight: weights === "bell" ? bellInt(rng, minWeight, maxWeight) : rng.int(minWeight, maxWeight),
     });
     existing.add(pairKey(source, target));
   };

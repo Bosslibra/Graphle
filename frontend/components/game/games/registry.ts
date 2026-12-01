@@ -5,8 +5,7 @@ import MstGame from "@/components/game/games/mst";
 import ColoringGame from "@/components/game/games/coloring";
 import GuardsGame from "@/components/game/games/guards";
 import type { GameProps } from "@/components/game/games/types";
-import { generateGraph } from "@/lib/graph/generate";
-import { generateGuardsPuzzle, generateShortestPathPuzzle } from "@/lib/graph/puzzles";
+import { generateColoringPuzzle, generateGuardsPuzzle, generateMstPuzzle, generateShortestPathPuzzle } from "@/lib/graph/puzzles";
 import type { Graph } from "@/lib/graph/types";
 
 export interface GameDefinition {
@@ -23,8 +22,8 @@ export interface GameDefinition {
 /** Single source of truth for the minigames: home, routing and daily share use this list. */
 export const GAMES: GameDefinition[] = [
   { id: "shortest-path", icon: Route, emoji: "🛣️", generate: generateShortestPathPuzzle, Component: ShortestPathGame },
-  { id: "mst", icon: TreePine, emoji: "🌲", generate: (seed) => generateGraph(seed, { nodes: 6 }), Component: MstGame },
-  { id: "coloring", icon: Palette, emoji: "🎨", generate: (seed) => generateGraph(seed, { nodes: 7, extraEdges: 5 }), Component: ColoringGame },
+  { id: "mst", icon: TreePine, emoji: "🌲", generate: generateMstPuzzle, Component: MstGame },
+  { id: "coloring", icon: Palette, emoji: "🎨", generate: generateColoringPuzzle, Component: ColoringGame },
   { id: "guards", icon: Shield, emoji: "💂", generate: generateGuardsPuzzle, Component: GuardsGame },
 ];
 

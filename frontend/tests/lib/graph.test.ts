@@ -1,8 +1,12 @@
 import { createRng, dailyNumber, dailySeed, isValidSeed, msUntilNextDaily, utcDateKey } from "@/lib/graph/random";
 import { generateGraph } from "@/lib/graph/generate";
 import {
+  allSimplePaths,
   bfsOrder,
   chromaticNumber,
+  countColorings,
+  degrees,
+  greedyColoringSize,
   dijkstra,
   greedyVertexCover,
   isVertexCover,
@@ -10,8 +14,20 @@ import {
   isProperColoring,
   isSpanningTree,
   kruskal,
+  mstSwapGaps,
+  vertexCoverStats,
 } from "@/lib/graph/algorithms";
-import { generateGuardsPuzzle, generateShortestPathPuzzle, MIN_PATH_NODES } from "@/lib/graph/puzzles";
+import {
+  generateColoringPuzzle,
+  generateGuardsPuzzle,
+  generateMstPuzzle,
+  generateShortestPathPuzzle,
+  MAX_DECOY_GAP,
+  MAX_DEGREE_SPREAD,
+  MAX_START_SPREAD,
+  MAX_WEIGHT_SLACK,
+  MIN_PATH_NODES,
+} from "@/lib/graph/puzzles";
 import { findEdge } from "@/lib/graph/types";
 import { circleLayout, layoutEdgeLabels } from "@/lib/graph/layout";
 import { Graph } from "@/lib/graph/types";
@@ -177,6 +193,78 @@ describe("shortest path puzzle", () => {
   });
 });
 
+describe("decoys and plausible weights", () => {
+  const maxWeight = (edges: { weight: number }[]) => Math.max(...edges.map((e) => e.weight));
+  const pathEdges = (g: Graph, path: string[]) => path.slice(1).map((id, i) => findEdge(g.edges, path[i], id)!);
+
+  test("allSimplePaths lists every route, cheapest first", () => {
+    expect(allSimplePaths(G, "A", "D").map((p) => p.cost)).toEqual([4, 5, 6, 11]);
+  });
+
+  test("mstSwapGaps measures how much heavier each alternative tree is", () => {
+    // MST {A-B 1, B-C 2, C-D 1}: A-C 4 could replace B-C 2 (+2), B-D 5 could replace B-C 2 (+3).
+    const gaps = Object.fromEntries(mstSwapGaps(G, kruskal(G).edges).map((g) => [g.edge.id, g.gap]));
+    expect(gaps).toEqual({ e3: 2, e5: 3 });
+  });
+
+  test("shortest path: unique best route, a runner-up 1-2 more, no outlier edge", () => {
+    for (let i = 0; i < 300; i++) {
+      const g = generateShortestPathPuzzle(`dp${i}`);
+      const paths = allSimplePaths(g, g.source!, g.target!);
+      const [first, second] = paths;
+      const gap = second.cost - first.cost;
+      expect(gap).toBeGreaterThanOrEqual(1);
+      expect(gap).toBeLessThanOrEqual(MAX_DECOY_GAP);
+      const answers = paths.filter((p) => p.cost <= second.cost).flatMap((p) => pathEdges(g, p.path));
+      expect(maxWeight(g.edges)).toBeLessThanOrEqual(maxWeight(answers) + MAX_WEIGHT_SLACK);
+      // The first move is a real choice: similar roads out of the start, and a runner-up takes another one.
+      const start = g.edges.filter((e) => e.source === g.source || e.target === g.source).map((e) => e.weight);
+      expect(Math.max(...start) - Math.min(...start)).toBeLessThanOrEqual(MAX_START_SPREAD);
+      const runnersUp = paths.filter((p) => p.cost === second.cost);
+      expect(runnersUp.some((p) => p.path[1] !== first.path[1])).toBe(true);
+    }
+  });
+
+  test("mst: unique minimum tree, a one-swap tree 1-2 heavier, no outlier edge", () => {
+    expect(generateMstPuzzle("ABC123")).toEqual(generateMstPuzzle("ABC123"));
+    for (let i = 0; i < 300; i++) {
+      const g = generateMstPuzzle(`dm${i}`);
+      expect(g.seed).toBe(`dm${i}`);
+      expect(isConnected(g)).toBe(true);
+      const tree = kruskal(g).edges;
+      const gaps = mstSwapGaps(g, tree).map((x) => x.gap);
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(1);
+      expect(Math.min(...gaps)).toBeLessThanOrEqual(MAX_DECOY_GAP);
+      expect(maxWeight(g.edges)).toBeLessThanOrEqual(maxWeight(tree) + MAX_WEIGHT_SLACK);
+    }
+  });
+
+  test("mst: nearly always a cheap road must be left out because it closes a loop", () => {
+    let traps = 0;
+    for (let i = 0; i < 300; i++) {
+      const g = generateMstPuzzle(`dm${i}`);
+      const tree = kruskal(g).edges;
+      if (mstSwapGaps(g, tree).some((x) => x.edge.weight < maxWeight(tree))) traps++;
+    }
+    expect(traps).toBeGreaterThanOrEqual(285);
+  });
+
+  test("bell weights cluster around the middle of the range", () => {
+    const counts: Record<number, number> = {};
+    for (let i = 0; i < 300; i++) {
+      generateGraph(`bell${i}`, { nodes: 7, minWeight: 1, maxWeight: 9, weights: "bell" }).edges.forEach(
+        (e) => (counts[e.weight] = (counts[e.weight] ?? 0) + 1),
+      );
+    }
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const middle = [4, 5, 6].reduce((sum, w) => sum + (counts[w] ?? 0), 0);
+    const extremes = (counts[1] ?? 0) + (counts[9] ?? 0);
+    expect(Object.keys(counts).map(Number).every((w) => w >= 1 && w <= 9)).toBe(true);
+    expect(middle / total).toBeGreaterThan(0.5);
+    expect(extremes / total).toBeLessThan(0.05);
+  });
+});
+
 describe("guards (vertex cover)", () => {
   test("minimum vertex cover of the sample graph", () => {
     // A-B, B-C, A-C, C-D, B-D: the triangle needs 2 guards, {B, C} also covers D.
@@ -185,7 +273,12 @@ describe("guards (vertex cover)", () => {
     expect(isVertexCover(G, new Set(["A", "D"]))).toBe(false);
   });
 
-  test("puzzles are deterministic and greedy does not reach the optimum", () => {
+  test("vertexCoverStats counts minimum covers and near-misses", () => {
+    // Size 2: only {B, C} works; every other pair leaves exactly one road unwatched.
+    expect(vertexCoverStats(G)).toEqual({ size: 2, optimal: 1, nearMisses: 5 });
+  });
+
+  test("puzzles: greedy fails, one optimal placement, a near-miss, no giveaway", () => {
     expect(generateGuardsPuzzle("ABC123")).toEqual(generateGuardsPuzzle("ABC123"));
     for (let i = 0; i < 100; i++) {
       const g = generateGuardsPuzzle(`gd${i}`);
@@ -194,6 +287,60 @@ describe("guards (vertex cover)", () => {
       const best = minVertexCover(g);
       expect(isVertexCover(g, new Set(best))).toBe(true);
       expect(greedyVertexCover(g).length).toBeGreaterThan(best.length);
+      const stats = vertexCoverStats(g);
+      expect(stats.size).toBe(best.length);
+      expect(stats.optimal).toBe(1);
+      expect(stats.nearMisses).toBeGreaterThan(0);
+      const deg = Object.values(degrees(g));
+      expect(deg.filter((d) => d === 1).length).toBeLessThanOrEqual(1);
+      expect(Math.max(...deg) - Math.min(...deg)).toBeLessThanOrEqual(MAX_DEGREE_SPREAD);
+    }
+  });
+});
+
+describe("colouring puzzle", () => {
+  test("countColorings ignores renamed colours and greedyColoringSize follows label order", () => {
+    // G: triangle A-B-C plus D next to B and C → D must take A's colour, the only 3-colouring.
+    expect(countColorings(G, 3)).toBe(1);
+    // Square A-B-C-D: 2 colours, one way; 3 colours, two ways ({A,C}|B|D and {B,D}|A|C).
+    const square: Graph = {
+      seed: "sq",
+      nodes: ["A", "B", "C", "D"].map((id) => ({ id })),
+      edges: [
+        { id: "e1", source: "A", target: "B", weight: 1 },
+        { id: "e2", source: "B", target: "C", weight: 1 },
+        { id: "e3", source: "C", target: "D", weight: 1 },
+        { id: "e4", source: "D", target: "A", weight: 1 },
+      ],
+    };
+    expect(countColorings(square, 2)).toBe(1);
+    expect(countColorings(square, 3)).toBe(2);
+    // In label order the square needs only 2: A=1st, B=2nd, C=1st, D=2nd.
+    expect(greedyColoringSize(square)).toBe(2);
+    // Path A-D-C-B needs 2 colours, but in label order: A=1st, B=1st, C=2nd, D is next to both → 3rd.
+    const trap: Graph = {
+      seed: "trap",
+      nodes: square.nodes,
+      edges: [
+        { id: "e1", source: "A", target: "D", weight: 1 },
+        { id: "e2", source: "D", target: "C", weight: 1 },
+        { id: "e3", source: "C", target: "B", weight: 1 },
+      ],
+    };
+    expect(chromaticNumber(trap)).toBe(2);
+    expect(greedyColoringSize(trap)).toBe(3);
+  });
+
+  test("puzzles: 3 colours, one optimal colouring, greedy needs a 4th, no free node", () => {
+    expect(generateColoringPuzzle("ABC123")).toEqual(generateColoringPuzzle("ABC123"));
+    for (let i = 0; i < 100; i++) {
+      const g = generateColoringPuzzle(`co${i}`);
+      expect(g.seed).toBe(`co${i}`);
+      expect(isConnected(g)).toBe(true);
+      expect(chromaticNumber(g)).toBe(3);
+      expect(countColorings(g, 3)).toBe(1);
+      expect(greedyColoringSize(g)).toBe(4);
+      expect(Math.min(...Object.values(degrees(g)))).toBeGreaterThanOrEqual(2);
     }
   });
 });
@@ -223,7 +370,7 @@ describe("edge label layout", () => {
 
   it("never stacks labels of edges that cross at the centre", () => {
     // 6 nodes on a circle: the three diameters share the same midpoint.
-    for (let i = 0; i < 300; i++) expect(minLabelDistance(generateGraph(`mst-${i}`, { nodes: 6 }))).toBeGreaterThan(26);
+    for (let i = 0; i < 300; i++) expect(minLabelDistance(generateMstPuzzle(`mst-${i}`))).toBeGreaterThan(26);
   });
 
   it("keeps shortest-path labels apart", () => {
